@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"flag"
 	"log"
+	"net/http"
+	"os"
 	"time"
 
 	"entradasya/ms-checkin/internal/client"
@@ -16,7 +19,26 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func runHealthcheck(port string) {
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Get("http://127.0.0.1:" + port + "/health")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
 func main() {
+	healthcheck := flag.Bool("healthcheck", false, "Ejecutar sonda de salud HTTP")
+	flag.Parse()
+	if *healthcheck {
+		port := os.Getenv("PORT")
+		if port == "" {
+			port = "8007"
+		}
+		runHealthcheck(port)
+	}
+
 	cfg := config.LoadConfig()
 
 	log.Printf("[ms-checkin] Iniciando microservicio de control de acceso en puerto :%s", cfg.Port)
