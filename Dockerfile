@@ -29,4 +29,6 @@ EXPOSE 8007
 HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
   CMD ["/app/ms-checkin-bin", "-healthcheck"]
 
+USER nonroot:nonroot
+
 ENTRYPOINT ["/app/ms-checkin-bin"]
