@@ -33,7 +33,7 @@ jobs:
       - name: Escaneo SAST de codigo fuente (Semgrep)
         run: |
           docker run --rm -v "${{ github.workspace }}:/src" semgrep/semgrep:latest \
-            semgrep scan --config auto --severity ERROR --error --metrics=off
+            semgrep scan --config auto --severity ERROR --error
 
       - name: Escaneo de Dockerfile (Hadolint)
         uses: hadolint/hadolint-action@v3.3.0
