@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   security-secrets:
-    name: Escaneo de Secretos (Gitleaks)
+    name: Seguridad Pre-Build (Gitleaks, Semgrep, Hadolint)
     runs-on: ubuntu-latest
     steps:
       - name: Clonar repositorio con historial completo
@@ -29,6 +29,17 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Escaneo SAST de codigo fuente (Semgrep)
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/src" semgrep/semgrep:latest \
+            semgrep scan --config auto --severity ERROR --error --metrics=off
+
+      - name: Escaneo de Dockerfile (Hadolint)
+        uses: hadolint/hadolint-action@v3.3.0
+        with:
+          dockerfile: Dockerfile
+          failure-threshold: error
 
   test-and-build:
     name: Pruebas, Compilacion y Build Artifact
@@ -201,6 +212,14 @@ jobs:
           format: 'cyclonedx'
           output: 'trivy-report.sbom.cdx.json'
           exit-code: '0'
+
+      - name: Escanear imagen con Grype (segunda opinion)
+        uses: anchore/scan-action@v7
+        with:
+          image: ${{ steps.tags.outputs.scan_ref }}
+          fail-build: false
+          severity-cutoff: high
+          output-format: table
 
       - name: Subir reporte Trivy como artifact
         uses: actions/upload-artifact@v4
