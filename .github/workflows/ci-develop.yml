@@ -10,6 +10,7 @@ on:
 permissions:
   contents: read
   packages: write
+  id-token: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -167,6 +168,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Construir y publicar imagen Docker
+        id: build-push
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -276,3 +278,33 @@ jobs:
           ignore-unfixed: true
           severity: 'CRITICAL'
           exit-code: '1'
+
+      - name: Instalar Cosign (Sigstore)
+        if: github.event_name != 'pull_request'
+        uses: sigstore/cosign-installer@v3
+
+      - name: Firmar imagen Docker con Cosign (Keyless OIDC)
+        if: github.event_name != 'pull_request'
+        env:
+          OWNER_LOWER: ${{ steps.meta.outputs.owner_lower }}
+          REPO_LOWER: ${{ steps.meta.outputs.repo_lower }}
+          IMAGE_DIGEST: ${{ steps.build-push.outputs.digest }}
+          DH_ENABLED: ${{ steps.dockerhub.outputs.enabled }}
+          DH_USER: ${{ steps.dockerhub.outputs.user_lower }}
+        run: |
+          cosign sign --yes "ghcr.io/${OWNER_LOWER}/${REPO_LOWER}@${IMAGE_DIGEST}"
+          if [ "${DH_ENABLED}" = "true" ]; then
+            cosign sign --yes "${DH_USER}/${REPO_LOWER}@${IMAGE_DIGEST}"
+          fi
+
+      - name: Verificar firma criptografica de imagen (Cosign Verify)
+        if: github.event_name != 'pull_request'
+        env:
+          OWNER_LOWER: ${{ steps.meta.outputs.owner_lower }}
+          REPO_LOWER: ${{ steps.meta.outputs.repo_lower }}
+          IMAGE_DIGEST: ${{ steps.build-push.outputs.digest }}
+          REPO_FULL: ${{ github.repository }}
+        run: |
+          cosign verify "ghcr.io/${OWNER_LOWER}/${REPO_LOWER}@${IMAGE_DIGEST}" \
+            --certificate-identity-regexp="https://github.com/${REPO_FULL}/.*" \
+            --certificate-oidc-issuer="https://token.actions.githubusercontent.com"
