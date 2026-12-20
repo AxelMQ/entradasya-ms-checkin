@@ -42,6 +42,74 @@ jobs:
           dockerfile: Dockerfile
           failure-threshold: error
 
+  dependency-scan:
+    name: Dependencias (OSV-Scanner, modo reporte)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Clonar repositorio
+        uses: actions/checkout@v4
+
+      - name: Escanear go.mod con OSV-Scanner
+        run: |
+          mkdir -p osv-out
+          for FORMAT in markdown json; do
+            CODE=0
+            docker run --rm -v "${PWD}:/src:ro" ghcr.io/google/osv-scanner:v2.8.0 \
+              scan source --lockfile=/src/go.mod --format="${FORMAT}" \
+              > "osv-out/osv-report.${FORMAT}" || CODE=$?
+            # Modo reporte: 1 = hay vulnerabilidades (no bloquea); otro codigo = fallo del escaner
+            if [ "${CODE}" -gt 1 ]; then
+              echo "::error::OSV-Scanner fallo con codigo ${CODE}"
+              exit "${CODE}"
+            fi
+          done
+          if [ "${CODE}" -eq 1 ]; then
+            echo "::warning::OSV-Scanner encontro dependencias vulnerables; revisar el resumen del job."
+          fi
+          {
+            echo "## OSV-Scanner - dependencias"
+            echo ""
+            cat osv-out/osv-report.markdown
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Subir reporte OSV-Scanner
+        uses: actions/upload-artifact@v4
+        with:
+          name: entradasya-ms-checkin-osv-report
+          path: osv-out/
+          retention-days: 14
+          if-no-files-found: error
+
+  codeql:
+    name: SAST profundo (CodeQL, modo reporte)
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+      - name: Clonar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Go 1.25
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+          cache: true
+
+      - name: Inicializar CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: go
+          build-mode: autobuild
+
+      - name: Analizar y publicar en la pestana Security
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:go
+
   test-and-build:
     name: Pruebas, Compilacion y Build Artifact
     needs: security-secrets
@@ -308,3 +376,64 @@ jobs:
           cosign verify "ghcr.io/${OWNER_LOWER}/${REPO_LOWER}@${IMAGE_DIGEST}" \
             --certificate-identity-regexp="https://github.com/${REPO_FULL}/.*" \
             --certificate-oidc-issuer="https://token.actions.githubusercontent.com"
+
+  dast-zap:
+    name: DAST (OWASP ZAP Baseline, modo reporte)
+    needs: docker-and-trivy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Clonar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Reconstruye desde la cache del job anterior
+      - name: Construir imagen local
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: false
+          load: true
+          tags: entradasya-ms-checkin:zap
+          cache-from: type=gha
+
+      - name: Levantar servicio en red aislada
+        run: |
+          docker network create zap-net
+          # Secretos aleatorios de un solo uso, para no depender de los valores por defecto
+          docker run -d --name servicio --network zap-net -p 127.0.0.1:8007:8007 \
+            -e JWT_SECRET="$(openssl rand -hex 32)" -e INTERNAL_TOKEN="$(openssl rand -hex 32)" \
+            entradasya-ms-checkin:zap
+          for _ in $(seq 1 60); do
+            if curl -fsS "http://127.0.0.1:8007/health" > /dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs servicio
+          echo "::error::El servicio no respondio a tiempo"
+          exit 1
+
+      - name: Ejecutar ZAP Baseline (escaneo pasivo)
+        run: |
+          mkdir -p zap-out
+          chmod 777 zap-out
+          # -I: las advertencias no bloquean (modo reporte)
+          docker run --rm --network zap-net -v "${PWD}/zap-out:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:2.17.1 \
+            zap-baseline.py -t http://servicio:8007/health -I \
+            -r zap-report.html -J zap-report.json -w zap-report.md
+          cat zap-out/zap-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Subir reporte ZAP
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: entradasya-ms-checkin-zap-report
+          path: zap-out/
+          retention-days: 14
+          if-no-files-found: warn
