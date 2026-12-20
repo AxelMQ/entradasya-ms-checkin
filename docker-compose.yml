@@ -1,0 +1,26 @@
+services:
+  ms-checkin:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: entradasya-ms-checkin
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PORT: 8006
+      DATABASE_URL: ${DATABASE_URL:-postgres://${DB_USER_CHECKIN:-checkin_user}:${DB_PASS_CHECKIN:-change_me_checkin_pass}@${DB_HOST:-postgres}:${DB_PORT:-5432}/${DB_NAME_CHECKIN:-checkin_db}?sslmode=disable}
+      JWT_SECRET: ${JWT_SECRET:-change_me_jwt_secret}
+      SERVICES_TICKETS_URL: ${SERVICES_TICKETS_URL:-http://ms-tickets:8005}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-change_me_internal_token}
+    ports:
+      - "8006:8006"
+    networks:
+      - entradasya-network
+
+networks:
+  entradasya-network:
+    external: true
